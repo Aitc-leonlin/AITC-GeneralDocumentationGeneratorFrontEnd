@@ -13,6 +13,23 @@ type ErrorPayload = {
   error?: string;
 };
 
+export class ReportDocumentGenerationError extends Error {
+  constructor(
+    message: string,
+    readonly graphNodes: string[],
+    readonly failedNode: string | null,
+  ) {
+    super(message);
+    this.name = "ReportDocumentGenerationError";
+  }
+}
+
+function graphNodesFromEvent(value: unknown): string[] {
+  return Array.isArray(value)
+    ? value.filter((node): node is string => typeof node === "string")
+    : [];
+}
+
 function getErrorMessage(payload: ErrorPayload | null, fallback: string) {
   const detail = payload?.detail;
   if (typeof detail === "string") return detail;
@@ -181,20 +198,25 @@ export async function generateReportThreadDocumentWithProgress(
   );
   if (!response.ok) {
     const payload = (await response.json().catch(() => null)) as ErrorPayload | null;
-    throw new Error(getErrorMessage(payload, "報告產生請求失敗"));
+    throw new ReportDocumentGenerationError(
+      getErrorMessage(payload, "報告產生請求失敗"), ["load_thread"], "load_thread",
+    );
   }
-  if (!response.body) throw new Error("瀏覽器無法讀取報告產生進度");
+  if (!response.body) throw new ReportDocumentGenerationError("瀏覽器無法讀取報告產生進度", [], null);
 
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let pending = "";
   let result: ReportDocumentResult | null = null;
+  const streamedGraphNodes: string[] = [];
 
   function handleLine(line: string) {
     if (!line.trim()) return;
     const event = JSON.parse(line) as Record<string, unknown>;
     if (event.type === "progress" && typeof event.percent === "number" && typeof event.label === "string") {
       onProgress(Math.max(0, Math.min(100, event.percent)), event.label);
+    } else if (event.type === "graph_node" && typeof event.node === "string") {
+      streamedGraphNodes.push(event.node);
     } else if (event.type === "complete" && typeof event.contentBase64 === "string" && typeof event.filename === "string") {
       const binary = window.atob(event.contentBase64);
       const bytes = new Uint8Array(binary.length);
@@ -202,10 +224,16 @@ export async function generateReportThreadDocumentWithProgress(
       result = {
         blob: new Blob([bytes], { type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document" }),
         filename: event.filename,
+        graphNodes: graphNodesFromEvent(event.graphNodes),
       };
       onProgress(100, "報告產生完成");
     } else if (event.type === "error") {
-      throw new Error(typeof event.message === "string" ? event.message : "報告產生失敗");
+      const nodes = graphNodesFromEvent(event.graphNodes);
+      throw new ReportDocumentGenerationError(
+        typeof event.message === "string" ? event.message : "報告產生失敗",
+        nodes.length ? nodes : streamedGraphNodes,
+        typeof event.failedNode === "string" ? event.failedNode : streamedGraphNodes.at(-1) ?? null,
+      );
     }
   }
 
@@ -225,11 +253,18 @@ export async function generateReportThreadDocumentWithProgress(
     if (pending.trim()) handleLine(pending);
   } catch (error) {
     await reader.cancel().catch(() => undefined);
-    throw error;
+    if (error instanceof ReportDocumentGenerationError) throw error;
+    throw new ReportDocumentGenerationError(
+      error instanceof Error ? error.message : "報告產生中斷",
+      streamedGraphNodes, streamedGraphNodes.at(-1) ?? null,
+    );
   } finally {
     reader.releaseLock();
   }
-  if (!result) throw new Error("報告產生中斷，沒有收到 DOCX 檔案");
+  if (!result) throw new ReportDocumentGenerationError(
+    "報告產生中斷，沒有收到 DOCX 檔案",
+    streamedGraphNodes, streamedGraphNodes.at(-1) ?? null,
+  );
   return result;
 }
 

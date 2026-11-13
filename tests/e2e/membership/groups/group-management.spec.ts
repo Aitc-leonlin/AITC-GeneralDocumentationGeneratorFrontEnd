@@ -1,4 +1,6 @@
 import { expect, test } from "@playwright/test";
+// 登入輔助函式使用的頁面型別
+import type { Page } from "@playwright/test";
 
 import { backendURL } from "../../support/audit-log";
 
@@ -13,7 +15,7 @@ type GroupResponse = {
   members: Array<{ userId: string }>;
 };
 
-async function login(page: import("@playwright/test").Page, username: string, password: string) {
+async function login(page: Page, username: string, password: string) {
   await page.goto("/login");
   await page.locator("#login-account-input").fill(username);
   await page.locator("#login-password-input").fill(password);

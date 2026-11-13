@@ -8,10 +8,10 @@ import { MembershipRouteGuard } from "@/components/membership/authorization";
 import MembershipSessionGuard from "@/components/membership/MembershipSessionGuard";
 import { OUTLINE_CHANGE_COLORS, type OutlineViewMode } from "@/components/report-generator/OutlineChangeText";
 import { OutlinePreview } from "@/components/report-generator/OutlinePreview";
+import { ReportWorkflowGraph, type ReportWorkflowKind } from "@/components/report-generator/ReportWorkflowGraph";
 import { MODULE_PERMISSIONS } from "@/data/modulePermissions";
-import { deleteReportThread, fetchReportQuickStarts, fetchReportThreads, generateReportThreadDocumentWithProgress, sendReportThreadMessage } from "@/services/api/reportGeneratorApi";
+import { ReportDocumentGenerationError, deleteReportThread, fetchReportQuickStarts, fetchReportThreads, generateReportThreadDocumentWithProgress, sendReportThreadMessage } from "@/services/api/reportGeneratorApi";
 import type { ReportConversationThread, ReportQuickStart } from "@/types/reportGenerator";
-import { deleteReportGraphTrace, readReportGraphTrace, saveReportGraphTrace, type LatestReportGraphTrace } from "@/lib/reportGraphTrace";
 
 const OUTLINE_WIDTH_STORAGE_KEY = "aitc-report-generator-outline-width-v1";
 const DEFAULT_OUTLINE_WIDTH = 340;
@@ -53,7 +53,7 @@ function ReportGeneratorContent() {
   const [error, setError] = useState("");
   const [status, setStatus] = useState("");
   const [graphDialogOpen, setGraphDialogOpen] = useState(false);
-  const [graphTrace, setGraphTrace] = useState<LatestReportGraphTrace | null>(null);
+  const [graphTab, setGraphTab] = useState<ReportWorkflowKind>("outline");
   const pageRef = useRef<HTMLElement>(null);
   const centerPaneRef = useRef<HTMLDivElement>(null);
   const outlineAsideRef = useRef<HTMLElement>(null);
@@ -73,17 +73,11 @@ function ReportGeneratorContent() {
   const previousPurposeOutline = outlineRevision?.previousPurposeOutline ?? null;
   const previousGeneralOutline = outlineRevision?.previousGeneralOutline ?? null;
   const canDownload = messages.some((message) => message.role === "user");
-  const latestResponse = messages.at(-1);
-  const savedGraphTrace = graphTrace?.threadId === activeThreadId ? graphTrace : null;
-  const latestGraphNodes =
-    latestResponse?.role === "assistant" &&
-    savedGraphTrace?.responseIndex === messages.length - 1
-      ? savedGraphTrace.nodes
-      : [];
-
-  useEffect(() => {
-    setGraphTrace(readReportGraphTrace());
-  }, []);
+  const latestGraphNodes = activeThread?.outlineGraphNodes ?? [];
+  const latestDocxGraphNodes = activeThread?.docxGraphNodes ?? [];
+  const failedDocxGraphNode = activeThread?.docxGraphFailedNode ?? null;
+  const docxGraphError = activeThread?.docxGraphError ?? null;
+  const visibleGraphNodes = graphTab === "outline" ? latestGraphNodes : latestDocxGraphNodes;
 
   useEffect(() => () => {
     if (downloadProgressTimerRef.current !== null) {
@@ -215,18 +209,9 @@ function ReportGeneratorContent() {
     setStatus("");
     try {
       const saved = await sendReportThreadMessage(activeThreadId, content);
-      const { graphNodes, ...thread } = saved;
+      const thread = saved;
       setThreads((current) => [thread, ...current.filter((item) => item.id !== thread.id)]);
-      const latestMessage = thread.messages.at(-1);
-      if (latestMessage?.role === "assistant") {
-        const trace = {
-          threadId: thread.id,
-          responseIndex: thread.messages.length - 1,
-          nodes: Array.isArray(graphNodes) ? graphNodes : [],
-        };
-        saveReportGraphTrace(trace);
-        setGraphTrace(trace);
-      }
+      setGraphTab("outline");
       if (saved.purposeOutline || saved.generalOutline) {
         setOutlineOpen(true);
         setMobilePanel("outline");
@@ -274,6 +259,10 @@ function ReportGeneratorContent() {
           setDownloadProgress((current) => ({ ...current, label: percent >= 100 ? "準備下載 DOCX" : label }));
         },
       );
+      setThreads((current) => current.map((thread) => thread.id === activeThread.id
+        ? { ...thread, docxGraphNodes: result.graphNodes ?? [], docxGraphFailedNode: null, docxGraphError: null }
+        : thread));
+      setGraphTab("docx");
       const url = URL.createObjectURL(result.blob);
       const link = document.createElement("a");
       link.href = url;
@@ -291,7 +280,22 @@ function ReportGeneratorContent() {
       setDownloadProgress({ percent: 100, label: "下載完成" });
       setStatus("已下載 " + result.filename);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "DOCX 產生失敗");
+      const message = cause instanceof Error ? cause.message : "DOCX 產生失敗";
+      setError(message);
+      if (cause instanceof ReportDocumentGenerationError && cause.failedNode) {
+        const failedNode = cause.failedNode;
+        const graphNodes = cause.graphNodes;
+        setThreads((current) => current.map((thread) => thread.id === activeThread.id
+          ? {
+              ...thread,
+              docxGraphNodes: graphNodes,
+              docxGraphFailedNode: failedNode,
+              docxGraphError: message,
+            }
+          : thread));
+        setGraphTab("docx");
+        setGraphDialogOpen(true);
+      }
     } finally {
       if (downloadProgressTimerRef.current !== null) {
         window.clearInterval(downloadProgressTimerRef.current);
@@ -325,8 +329,6 @@ function ReportGeneratorContent() {
       await deleteReportThread(threadId);
       const remaining = threads.filter((thread) => thread.id !== threadId);
       setThreads(remaining);
-      deleteReportGraphTrace(threadId);
-      setGraphTrace((current) => current?.threadId === threadId ? null : current);
       if (threadId === activeThreadId) {
         setActiveThreadId(remaining[0]?.id ?? crypto.randomUUID());
         setInput("");
@@ -468,7 +470,7 @@ function ReportGeneratorContent() {
         <div className="flex items-center justify-between gap-2 border-b border-border px-4 py-4">
           <div><h2 className="text-sm font-semibold">報告大綱</h2><p className="mt-1 text-xs text-muted-foreground"><span className="lg:hidden">檢視規劃並確認下載</span><span className="hidden lg:inline">拖曳左緣調整寬度</span></p></div>
           <div className="flex shrink-0 items-center gap-2">
-            <Button type="button" variant="outline" size="icon" className="h-9 w-9" onClick={() => setGraphDialogOpen(true)} aria-label="檢視最新回答的 Graph Node 路徑" title="檢視最新回答的 Graph Node 路徑"><GitBranch className="h-4 w-4" /></Button>
+            <Button type="button" variant="outline" size="icon" className="h-9 w-9" onClick={() => setGraphDialogOpen(true)} aria-label="檢視產大綱與下載 DOCX 工作流程" title="檢視工作流程圖"><GitBranch className="h-4 w-4" /></Button>
             <Button type="button" variant="outline" size="sm" className="lg:hidden" onClick={() => setMobilePanel(null)} aria-label="關閉報告大綱"><X className="h-4 w-4" />關閉</Button>
             <Button type="button" variant="outline" size="sm" className="hidden lg:inline-flex" onClick={() => setOutlineOpen(false)} aria-label="收合報告大綱"><ChevronRight className="h-4 w-4" />收合</Button>
           </div>
@@ -543,25 +545,37 @@ function ReportGeneratorContent() {
         </footer>
       </aside>
       <Dialog open={graphDialogOpen} onOpenChange={setGraphDialogOpen}>
-        <DialogContent className="max-h-[80vh] overflow-y-auto sm:max-w-xl">
+        <DialogContent className="flex h-[88vh] w-[96vw] max-w-[1200px] flex-col gap-3 overflow-hidden p-4 sm:max-w-[1200px]">
           <DialogHeader>
-            <DialogTitle>最新回答的 Graph Node 路徑</DialogTitle>
-            <DialogDescription>目前對話最新一則助理回答實際經過的節點。</DialogDescription>
+            <DialogTitle>工作流程圖</DialogTitle>
+            <DialogDescription>菱形是分流判斷，連線上的標籤是可能的輸出。綠色代表實際走過的路線，紅色代表失敗停住的節點，灰色代表未經過的分支。子流程的完整順序可在下方展開。</DialogDescription>
           </DialogHeader>
-          {latestGraphNodes.length > 0 ? (
-            <ol className="space-y-2 text-sm">
-              {latestGraphNodes.map((node, index) => (
-                <li key={`${node}-${index}`} className="flex gap-3 rounded-lg border border-border bg-muted/30 px-3 py-2">
-                  <span className="shrink-0 text-muted-foreground">{index + 1}.</span>
-                  <span className="min-w-0 break-all">{node}</span>
-                </li>
-              ))}
-            </ol>
-          ) : (
-            <p className="rounded-lg border border-dashed border-border p-4 text-sm text-muted-foreground">
-              目前沒有可檢視的紀錄。請在此對話送出新問題。
-            </p>
-          )}
+          <div role="tablist" aria-label="工作流程階段" className="grid grid-cols-2 gap-2 rounded-lg bg-muted p-1">
+            {([[
+              "outline", "產大綱",
+            ], [
+              "docx", "下載 DOCX",
+            ]] as const).map(([kind, label]) => <button
+              key={kind}
+              id={`report-workflow-tab-${kind}`}
+              type="button"
+              role="tab"
+              aria-selected={graphTab === kind}
+              onClick={() => setGraphTab(kind)}
+              className={`rounded-md px-3 py-2 text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 ${graphTab === kind ? "bg-emerald-700 text-white shadow-sm" : "text-muted-foreground hover:bg-background hover:text-foreground"}`}
+            >{label}</button>)}
+          </div>
+          {visibleGraphNodes.length === 0 ? <p className="text-sm text-muted-foreground">{graphTab === "outline" ? "此對話尚無產大綱的執行紀錄。" : "此對話尚未下載 DOCX。"}下方仍顯示完整工作流程。</p> : null}
+          {graphTab === "docx" && docxGraphError ? <p role="alert" className="rounded-lg border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-800 dark:border-red-800 dark:bg-red-950 dark:text-red-200">下載停在 {failedDocxGraphNode ?? "未知節點"}：{docxGraphError}</p> : null}
+          <div role="tabpanel" aria-labelledby={`report-workflow-tab-${graphTab}`} className="min-h-0 flex-1 overflow-hidden rounded-xl border border-border bg-background">
+            <ReportWorkflowGraph key={graphTab} kind={graphTab} executedNodes={visibleGraphNodes} failedNode={graphTab === "docx" ? failedDocxGraphNode : null} />
+          </div>
+          <details className="max-h-36 overflow-y-auto rounded-lg border border-border px-3 py-2 text-sm">
+            <summary className="cursor-pointer font-medium">實際執行順序（{visibleGraphNodes.length} 個節點）</summary>
+            {visibleGraphNodes.length > 0 ? <ol className="mt-2 space-y-1 pl-5 text-xs text-muted-foreground">
+              {visibleGraphNodes.map((node, index) => <li key={`${node}-${index}`} className="list-decimal break-all">{node}</li>)}
+            </ol> : <p className="mt-2 text-xs text-muted-foreground">尚無執行紀錄。</p>}
+          </details>
         </DialogContent>
       </Dialog>
     </main>

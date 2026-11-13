@@ -150,6 +150,10 @@ export type ReportConversationThread = {
   pendingClarification: PendingClarification | null;
   sourceMode?: "default_json" | "user_data" | null;
   llmTraces: ReportLlmTrace[];
+  outlineGraphNodes: string[];
+  docxGraphNodes: string[];
+  docxGraphFailedNode: string | null;
+  docxGraphError: string | null;
 };
 
 export type ReportThreadMessageResult = ReportConversationThread & {
@@ -166,4 +170,5 @@ export type ReportQuickStart = {
 export type ReportDocumentResult = {
   blob: Blob;
   filename: string;
+  graphNodes?: string[];
 };

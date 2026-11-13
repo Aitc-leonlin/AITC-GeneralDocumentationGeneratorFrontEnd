@@ -1,4 +1,6 @@
 import { expect, test } from "@playwright/test";
+// API 查詢輔助函式使用的請求型別
+import type { APIRequestContext } from "@playwright/test";
 
 import { backendURL } from "../support/audit-log";
 import {
@@ -33,7 +35,7 @@ type Role = {
 type Permission = { id: string; code: string; name: string };
 
 async function getDefaultRoleId(
-  request: import("@playwright/test").APIRequestContext,
+  request: APIRequestContext,
   accessToken: string,
 ): Promise<string> {
   const response = await request.get(`${backendURL}/api/membership/rbac/roles`, {

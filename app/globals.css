@@ -1,4 +1,5 @@
 @import "react-day-picker/dist/style.css";
+@import "@xyflow/react/dist/style.css";
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
@@ -50,6 +51,57 @@
       --ring: 216 34% 17%;
     }
   }
+}
+
+@keyframes reportWorkflowGlow {
+  0%, 100% { box-shadow: 0 0 8px rgba(34, 197, 94, 0.35), 0 0 18px rgba(34, 197, 94, 0.18); }
+  50% { box-shadow: 0 0 14px rgba(34, 197, 94, 0.65), 0 0 28px rgba(34, 197, 94, 0.3); }
+}
+
+.report-workflow-node--visited {
+  animation: reportWorkflowGlow 2s ease-in-out infinite;
+}
+
+.report-workflow-node--last {
+  outline: 3px solid #16a34a;
+  outline-offset: 3px;
+}
+
+@keyframes reportWorkflowFailedGlow {
+  0%, 100% { box-shadow: 0 0 9px rgba(220, 38, 38, 0.45), 0 0 20px rgba(220, 38, 38, 0.2); }
+  50% { box-shadow: 0 0 16px rgba(220, 38, 38, 0.8), 0 0 32px rgba(220, 38, 38, 0.35); }
+}
+
+.report-workflow-node--failed {
+  animation: reportWorkflowFailedGlow 1.8s ease-in-out infinite;
+  outline: 3px solid #dc2626;
+  outline-offset: 3px;
+}
+
+@keyframes reportWorkflowDiamondGlow {
+  0%, 100% { filter: drop-shadow(0 0 4px rgba(34, 197, 94, 0.5)); }
+  50% { filter: drop-shadow(0 0 10px rgba(34, 197, 94, 0.85)); }
+}
+
+.report-workflow-diamond--visited {
+  animation: reportWorkflowDiamondGlow 2s ease-in-out infinite;
+}
+
+@keyframes reportWorkflowDiamondFailedGlow {
+  0%, 100% { filter: drop-shadow(0 0 5px rgba(220, 38, 38, 0.5)); }
+  50% { filter: drop-shadow(0 0 11px rgba(220, 38, 38, 0.85)); }
+}
+
+.report-workflow-diamond--failed {
+  animation: reportWorkflowDiamondFailedGlow 1.8s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .report-workflow-node--visited { animation: none; box-shadow: 0 0 0 3px rgba(34, 197, 94, 0.25); }
+  .report-workflow-node--failed { animation: none; box-shadow: 0 0 0 3px rgba(220, 38, 38, 0.3); }
+  .report-workflow-diamond--visited { animation: none; filter: drop-shadow(0 0 5px rgba(34, 197, 94, 0.5)); }
+  .report-workflow-diamond--failed { animation: none; filter: drop-shadow(0 0 5px rgba(220, 38, 38, 0.5)); }
+  .react-flow__edge.animated path { animation: none !important; }
 }
 
 @layer base {
